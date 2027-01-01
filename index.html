@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mono Synth — DEV-OS</title>
+  <link rel="stylesheet" href="bw.css">
+</head>
+<body>
+  <nav class="menu">
+    <div class="brand">DEV-OS</div>
+    <div class="links">
+      <a href="https://devastativgdeve.github.io/gba-emulator/">GBA EMULÁTOR</a>
+      <a href="https://devastativgdeve.github.io/mono-synth/" class="active">SYNTH</a>
+      <a href="https://devastativgdeve.github.io/snake/">SNAKE</a>
+      <a href="https://devastativgdeve.github.io/dev-os/">DEV-OS</a>
+    </div>
+  </nav>
+
+  <main class="page">
+    <p class="muted small" style="letter-spacing:3px; margin-bottom:8px;">02 / ZVUK</p>
+    <h1>MONO SYNTH</h1>
+    <p class="muted">Malý monofonní syntezátor ve Web Audio API. Klikni na klávesy nebo použij klávesnici počítače. Žádné samply, jen čistý signál.</p>
+
+    <div class="synth-grid">
+      <div class="panel">
+        <h2>OSCILÁTOR</h2>
+        <div class="row">
+          <label for="wave">Vlna</label>
+          <select id="wave">
+            <option value="square">SQUARE</option>
+            <option value="sawtooth">SAWTOOTH</option>
+            <option value="triangle">TRIANGLE</option>
+            <option value="sine">SINE</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="gain">Hlasitost</label>
+          <input type="range" id="gain" min="0" max="100" value="35">
+          <span class="val" id="gain-val">35%</span>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>OBÁLKA (ADSR)</h2>
+        <div class="row">
+          <label for="attack">Attack</label>
+          <input type="range" id="attack" min="0" max="100" value="5">
+          <span class="val" id="attack-val">0.05s</span>
+        </div>
+        <div class="row">
+          <label for="release">Release</label>
+          <input type="range" id="release" min="0" max="100" value="25">
+          <span class="val" id="release-val">0.25s</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="keys" id="keys" aria-label="Klaviatura">
+      <div class="key" data-note="C4" data-key="a">A</div>
+      <div class="key sharp" data-note="C#4" data-key="w">W</div>
+      <div class="key" data-note="D4" data-key="s">S</div>
+      <div class="key sharp" data-note="D#4" data-key="e">E</div>
+      <div class="key" data-note="E4" data-key="d">D</div>
+      <div class="key" data-note="F4" data-key="f">F</div>
+      <div class="key sharp" data-note="F#4" data-key="t">T</div>
+      <div class="key" data-note="G4" data-key="g">G</div>
+      <div class="key sharp" data-note="G#4" data-key="y">Y</div>
+      <div class="key" data-note="A4" data-key="h">H</div>
+      <div class="key sharp" data-note="A#4" data-key="u">U</div>
+      <div class="key" data-note="B4" data-key="j">J</div>
+      <div class="key" data-note="C5" data-key="k">K</div>
+    </div>
+    <div class="status-line" id="status">připraveno — stiskni klávesu nebo klikni</div>
+
+    <p class="small muted" style="margin-top:28px;">Mapování: A W S E D F T G Y H U J K = C4–C5. Funguje i podržení myši přes klávesy.</p>
+  </main>
+
+  <script>
+    (function () {
+      const NOTE_FREQ = {
+        'C4': 261.63, 'C#4': 277.18, 'D4': 293.66, 'D#4': 311.13,
+        'E4': 329.63, 'F4': 349.23, 'F#4': 369.99, 'G4': 392.00,
+        'G#4': 415.30, 'A4': 440.00, 'A#4': 466.16, 'B4': 493.88, 'C5': 523.25
+      };
+
+      let ctx = null;
+      let master = null;
+      const active = {}; // note -> {osc, gain}
+      let mouseDown = false;
+
+      const waveEl = document.getElementById('wave');
+      const gainEl = document.getElementById('gain');
+      const attackEl = document.getElementById('attack');
+      const releaseEl = document.getElementById('release');
+      const statusEl = document.getElementById('status');
+
+      function ensureAudio() {
+        if (!ctx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          ctx = new Ctx();
+          master = ctx.createGain();
+          master.gain.value = Number(gainEl.value) / 100;
+          master.connect(ctx.destination);
+        }
+        if (ctx.state === 'suspended') ctx.resume();
+      }
+
+      function syncLabels() {
+        document.getElementById('gain-val').textContent = gainEl.value + '%';
+        document.getElementById('attack-val').textContent = (Number(attackEl.value) / 100).toFixed(2) + 's';
+        document.getElementById('release-val').textContent = (Number(releaseEl.value) / 100).toFixed(2) + 's';
+        if (master) master.gain.value = Number(gainEl.value) / 100;
+      }
+      [gainEl, attackEl, releaseEl].forEach(el => el.addEventListener('input', syncLabels));
+      syncLabels();
+
+      function noteOn(note) {
+        if (!NOTE_FREQ[note] || active[note]) return;
+        ensureAudio();
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = waveEl.value;
+        osc.frequency.value = NOTE_FREQ[note];
+        const now = ctx.currentTime;
+        const attack = Math.max(0.005, Number(attackEl.value) / 100);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(1.0, now + attack);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(now);
+        active[note] = { osc: osc, gain: g };
+        const el = document.querySelector('.key[data-note="' + note + '"]');
+        if (el) el.classList.add('down');
+        statusEl.textContent = 'hraje: ' + note + ' (' + NOTE_FREQ[note].toFixed(2) + ' Hz)';
+      }
+
+      function noteOff(note) {
+        const v = active[note];
+        if (!v) return;
+        const now = ctx.currentTime;
+        const release = Math.max(0.01, Number(releaseEl.value) / 100);
+        try {
+          v.gain.gain.cancelScheduledValues(now);
+          v.gain.gain.setValueAtTime(Math.max(0.0001, v.gain.gain.value), now);
+          v.gain.gain.exponentialRampToValueAtTime(0.0001, now + release);
+          v.osc.stop(now + release + 0.02);
+        } catch (e) { /* ignore */ }
+        delete active[note];
+        const el = document.querySelector('.key[data-note="' + note + '"]');
+        if (el) el.classList.remove('down');
+        if (Object.keys(active).length === 0) statusEl.textContent = 'připraveno';
+      }
+
+      // Mouse / touch
+      document.querySelectorAll('.key[data-note]').forEach(key => {
+        const note = key.dataset.note;
+        key.addEventListener('pointerdown', (e) => { e.preventDefault(); mouseDown = true; key.setPointerCapture(e.pointerId); noteOn(note); });
+        key.addEventListener('pointerup', () => { mouseDown = false; noteOff(note); });
+        key.addEventListener('pointerleave', () => { if (mouseDown) noteOff(note); });
+        key.addEventListener('pointerenter', () => { if (mouseDown) noteOn(note); });
+      });
+      window.addEventListener('pointerup', () => { mouseDown = false; });
+
+      // Keyboard
+      const keyToNote = {};
+      document.querySelectorAll('.key[data-key]').forEach(k => { keyToNote[k.dataset.key.toLowerCase()] = k.dataset.note; });
+      const downKeys = new Set();
+      window.addEventListener('keydown', (e) => {
+        if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+        const tag = (e.target.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+        const note = keyToNote[e.key.toLowerCase()];
+        if (note) { e.preventDefault(); downKeys.add(e.key.toLowerCase()); noteOn(note); }
+      });
+      window.addEventListener('keyup', (e) => {
+        const note = keyToNote[e.key.toLowerCase()];
+        if (note) { downKeys.delete(e.key.toLowerCase()); noteOff(note); }
+      });
+      window.addEventListener('blur', () => { Object.keys(active).forEach(noteOff); downKeys.clear(); });
+    })();
+  </script>
+</body>
+</html>
